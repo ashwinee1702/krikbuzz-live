@@ -1,0 +1,75 @@
+name: CI
+on: [push, pull_request, workflow_dispatch]
+permissions: { contents: read }
+env:
+  DATABASE_URL: postgresql://ci:ci@localhost:5432/app
+  TEST_DATABASE_URL: postgresql://ci:ci@localhost:5432/app_test
+  TEST_REDIS_URL: redis://localhost:6379
+  JWT_SECRET: ci-only-not-a-real-secret-0123456789abcdef
+  WEB_ORIGIN: http://localhost:3000
+  ADMIN_EMAIL: admin@ci.example.com
+  ADMIN_PASSWORD: ci-only-admin-password
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: ci, POSTGRES_PASSWORD: ci, POSTGRES_DB: app }
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U ci" --health-interval 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run test:node
+      - run: node -e "import('redis').then(() => console.log('redis client loads'))"
+      - run: PGPASSWORD=ci createdb -h localhost -U ci app_test
+      - run: npm run test:db:migrate -w @krikbuzz/api
+      - run: npm run db:deploy && npm run db:seed
+      - run: npm run lint
+      - name: All tests, none skipped
+        working-directory: apps/api
+        run: |
+          npx vitest run --reporter=default --reporter=json --outputFile=results.json
+          node -e "const r=require('./results.json');console.log(r.numTotalTests,'tests',r.numPendingTests,'skipped');process.exit(r.numPendingTests+r.numTodoTests?1:0)"
+      - run: npm run build
+      - name: SIGTERM shutdown and restart
+        run: |
+          for run in 1 2; do
+            node apps/api/src/server.js & pid=$!
+            curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://localhost:4000/api/health/ready
+            kill -TERM $pid
+            wait $pid
+          done
+      - name: Two instances with Redis outage
+        env: { REDIS_URL: 'redis://localhost:6379', DEMO_RUNNER_ENABLED: 'false', REDIS_CONTAINER: '${{ job.services.redis.id }}' }
+        run: |
+          PORT=4000 node apps/api/src/server.js & a=$!
+          PORT=4001 node apps/api/src/server.js & b=$!
+          for p in 4000 4001; do curl --retry 20 --retry-connrefused --retry-delay 1 -fsS http://localhost:$p/api/health/ready; done
+          sleep 2
+          node apps/api/scripts/two-instance-check.js
+          kill -TERM $a $b && wait $a && wait $b
+      - run: node e2e/browser.mjs
+        env: { CHROME_PATH: /usr/bin/google-chrome }
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env: { POSTGRES_PASSWORD: ci-only-password }
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose -f docker-compose.prod.yml up --build -d --wait api web
+      - run: curl -fsS http://localhost:4000/api/health/ready && curl -fsS http://localhost:3000/ >/dev/null
+      - name: No env files or secrets in images
+        run: |
+          for s in api web; do docker compose -f docker-compose.prod.yml run --rm --no-deps --entrypoint sh $s -c '! find /app -name ".env" -not -path "*/node_modules/*" | grep .'; done
+      - name: Restart and recover
+        run: docker compose -f docker-compose.prod.yml restart api && docker compose -f docker-compose.prod.yml up -d --wait api web
+      - if: failure()
+        run: docker compose -f docker-compose.prod.yml logs

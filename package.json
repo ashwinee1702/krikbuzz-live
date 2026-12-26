@@ -1,0 +1,42 @@
+{
+  "name": "krikbuzz-live",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Krikbuzz Live: real-time cricket match centre (JavaScript monorepo)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dev": "concurrently -n api,web -c blue,green \"npm run dev -w @krikbuzz/api\" \"npm run dev -w @krikbuzz/web\"",
+    "build": "npm run build -w @krikbuzz/web",
+    "test": "npm run test --workspaces --if-present",
+    "format": "prettier --write \"apps/**/*.{js,jsx,mjs,json,css}\" \"packages/**/*.{js,json}\" --ignore-path .gitignore",
+    "db:up": "docker compose up -d --wait db redis",
+    "db:generate": "npm run db:generate -w @krikbuzz/api",
+    "db:migrate": "npm run db:migrate -w @krikbuzz/api",
+    "db:deploy": "npm run db:deploy -w @krikbuzz/api",
+    "db:seed": "npm run db:seed -w @krikbuzz/api",
+    "user:password": "npm run user:password -w @krikbuzz/api --",
+    "test:e2e": "dotenv -e .env -- node e2e/browser.mjs",
+    "lint": "eslint apps/api/src apps/api/tests apps/api/scripts packages e2e",
+    "test:node": "node --import ./apps/api/tests/node/register.mjs --test apps/api/tests/node/audit.mjs apps/api/tests/node/rankingRow.mjs apps/api/tests/node/security.mjs apps/api/tests/node/batch15.mjs apps/api/tests/node/batch16.mjs apps/api/tests/node/batch17.mjs"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0",
+    "prettier": "^3.4.2",
+    "playwright-core": "^1.66.1",
+    "dotenv-cli": "^7.4.4",
+    "eslint": "^9.17.0",
+    "@eslint/js": "^9.17.0",
+    "globals": "^15.14.0",
+    "postcss": "^8.5.23"
+  },
+  "type": "module",
+  "overrides": {
+    "postcss": "$postcss"
+  }
+}

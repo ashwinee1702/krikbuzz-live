@@ -1,0 +1,14 @@
+node_modules
+.next
+dist
+coverage
+.env
+.env.local
+*.tsbuildinfo
+.DS_Store
+.env.prod
+
+# Protect all environment files
+.env*
+!.env.example
+!**/.env.example

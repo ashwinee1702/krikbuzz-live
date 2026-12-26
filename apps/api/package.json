@@ -1,0 +1,48 @@
+{
+  "name": "@krikbuzz/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dev": "dotenv -e ../../.env -- node --watch src/server.js",
+    "start": "dotenv -e ../../.env -- node src/server.js",
+    "test": "dotenv -e ../../.env -- vitest run",
+    "test:watch": "dotenv -e ../../.env -- vitest",
+    "db:generate": "dotenv -e ../../.env -- prisma generate",
+    "db:migrate": "dotenv -e ../../.env -- prisma migrate dev",
+    "db:deploy": "dotenv -e ../../.env -- prisma migrate deploy",
+    "db:seed": "dotenv -e ../../.env -- node prisma/seed.js",
+    "user:password": "dotenv -e ../../.env -- node scripts/set-password.js",
+    "postinstall": "prisma generate",
+    "test:db:migrate": "dotenv -e ../../.env -- node scripts/migrate-test-db.js",
+    "db:studio": "dotenv -e ../../.env -- prisma studio"
+  },
+  "prisma": {
+    "seed": "node prisma/seed.js"
+  },
+  "dependencies": {
+    "@krikbuzz/shared": "*",
+    "@prisma/client": "^6.1.0",
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.2",
+    "pg": "^8.13.1",
+    "pino": "^9.5.0",
+    "pino-http": "^10.3.0",
+    "redis": "^4.7.0",
+    "ws": "^8.18.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "dotenv-cli": "^7.4.4",
+    "pino-pretty": "^13.0.0",
+    "prisma": "^6.1.0",
+    "vitest": "^4.1.11"
+  }
+}

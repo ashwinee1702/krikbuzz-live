@@ -1,0 +1,212 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  FAN
+  ADMIN
+}
+
+enum MatchStatus {
+  SCHEDULED
+  LIVE
+  COMPLETED
+}
+
+enum InningsStatus {
+  IN_PROGRESS
+  COMPLETED
+}
+
+// Lowercase identifiers on purpose: they equal the strings used by the engine and API.
+enum ExtraType {
+  wide
+  no_ball
+  bye
+  leg_bye
+}
+
+enum WicketType {
+  bowled
+  caught
+  lbw
+  run_out
+  stumped
+}
+
+enum PredictionStatus {
+  PENDING
+  WON
+  LOST
+  VOID
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique // always stored lower-cased
+  passwordHash String
+  role         Role     @default(FAN)
+  tokenVersion Int      @default(0) // raised on password change; older tokens stop working
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  predictions  Prediction[]
+  chatMessages ChatMessage[]
+
+  @@map("users")
+}
+
+/// Logged-out access tokens, kept until they would have expired anyway.
+model RevokedToken {
+  jti       String   @id
+  expiresAt DateTime
+
+  @@index([expiresAt])
+  @@map("revoked_tokens")
+}
+
+model Match {
+  id              String      @id // slug-like; the always-live demo uses "demo"
+  name            String
+  status          MatchStatus @default(SCHEDULED)
+  /// Cumulative innings number: round 1 = innings 1-2, round 2 = innings 3-4, ... (0 = not started)
+  currentInnings  Int         @default(0)
+  oversPerInnings Int         @default(20)
+  /// Last allocated delivery sequence number. Incremented under a row lock.
+  lastSeq         Int         @default(0)
+  /// Serialized simulator state, written in the same transaction as each ball.
+  engineState     Json?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  innings     Innings[]
+  balls       Ball[]
+  predictions Prediction[]
+  chatMessages ChatMessage[]
+
+  @@index([status])
+  @@map("matches")
+}
+
+model Innings {
+  id            String        @id @default(cuid())
+  matchId       String
+  inningsNumber Int // cumulative within the match (see Match.currentInnings)
+  battingTeam   String
+  bowlingTeam   String
+  totalRuns     Int           @default(0)
+  wickets       Int           @default(0)
+  legalBalls    Int           @default(0)
+  target        Int?
+  status        InningsStatus @default(IN_PROGRESS)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  match Match  @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  balls Ball[]
+
+  @@unique([matchId, inningsNumber])
+  @@map("innings")
+}
+
+model Ball {
+  id            Int         @id @default(autoincrement())
+  matchId       String
+  inningsId     String
+  inningsNumber Int // denormalised from Innings for over queries and replay
+  /// Unique and strictly increasing within a match. Basis of replay (`since=<seq>`).
+  seq           Int
+  overNumber    Int // 0-based
+  ballNumber    Int // legal balls in the over after this delivery (0-6)
+  batter        String
+  nonStriker    String
+  bowler        String
+  batterRuns    Int
+  extraRuns     Int         @default(0)
+  extraType     ExtraType?
+  /// Byes and leg byes included in extraRuns (also those run off a no-ball)
+  byeRuns       Int         @default(0)
+  legByeRuns    Int         @default(0)
+  /// This delivery was a free hit
+  freeHit       Boolean     @default(false)
+  totalRuns     Int
+  wicket        Boolean     @default(false)
+  wicketType    WicketType?
+  playerOut     String?
+  isLegal       Boolean
+  isBoundary    Boolean     @default(false)
+  commentary    String
+  battingTeam   String
+  scoreRuns       Int
+  scoreWickets    Int
+  scoreLegalBalls Int
+  target        Int?
+  inningsEnded  Boolean     @default(false)
+  result        String?
+  createdAt     DateTime    @default(now())
+
+  match      Match          @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  innings    Innings        @relation(fields: [inningsId], references: [id], onDelete: Cascade)
+  aiCommentary AiCommentary?
+
+  @@unique([matchId, seq]) // duplicate prevention + replay ordering
+  @@index([matchId, inningsNumber, overNumber]) // over totals for prediction settlement
+  @@index([inningsId])
+  @@map("balls")
+}
+
+model Prediction {
+  id        String           @id @default(cuid())
+  userId    String
+  matchId   String
+  innings   Int // cumulative innings number
+  over      Int // 0-based over number within the innings
+  /// "0-5", "6-10" or "11+". A String because Prisma enum members cannot be spelled this way;
+  /// the database enforces the three values with a CHECK constraint (see the init migration).
+  bucket    String
+  points    Int              @default(0)
+  status    PredictionStatus @default(PENDING)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, matchId, innings, over]) // one prediction per user per match, innings and over
+  @@index([matchId, innings, over, status]) // settlement when an over completes
+  @@index([matchId, userId]) // leaderboard
+  @@index([userId, createdAt, id]) // paginated history
+  @@map("predictions")
+}
+
+model ChatMessage {
+  id        String   @id @default(cuid())
+  userId    String
+  matchId   String
+  text      String
+  createdAt DateTime @default(now())
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@index([matchId, createdAt])
+  @@index([userId])
+  @@map("chat_messages")
+}
+
+model AiCommentary {
+  id         String   @id @default(cuid())
+  ballId     Int      @unique
+  commentary String
+  createdAt  DateTime @default(now())
+
+  ball Ball @relation(fields: [ballId], references: [id], onDelete: Cascade)
+
+  @@map("ai_commentary")
+}
